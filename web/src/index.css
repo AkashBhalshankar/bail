@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy: #1f3a5f;
+  --color-cream: #f6f1e7;
+  --color-card: #fffdf8;
+  --color-gold: #b8893b;
+  --color-ink: #1d2433;
+  --color-muted: #6b7280;
+  --color-line: #e4dccb;
+  --color-ok: #2f7d4f;
+  --color-warn: #a8571c;
+  --color-bad: #a63232;
+  --font-serif: Georgia, "Times New Roman", serif;
+}
+
+body {
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font-family: system-ui, "Noto Sans Telugu", sans-serif;
+}

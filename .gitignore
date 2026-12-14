@@ -1,0 +1,10 @@
+cases/
+data/judgments/
+.venv/
+*.enc
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+data/raw/
+data/index/

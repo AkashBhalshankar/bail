@@ -1,0 +1,2 @@
+Indian Supreme Court Judgments, Dattam Labs, AWS Open Data Registry https://registry.opendata.aws/indian-supreme-court-judgments/ , licensed CC-BY-4.0. Judgment text originates from the Supreme Court of India (ecourts / sci.gov.in).
+Indian High Court Judgments, Dattam Labs, AWS Open Data Registry https://registry.opendata.aws/indian-high-court-judgments/ , licensed CC-BY-4.0. Order text originates from the eCourts High Court services.
