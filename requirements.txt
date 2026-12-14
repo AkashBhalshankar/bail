@@ -7,3 +7,4 @@ argon2-cffi
 python-docx
 pyarrow
 pymupdf
+spacy
