@@ -45,17 +45,21 @@ export async function getParagraph(id, n) {
 
 export const generateDraft = (body) => post('/api/draft/generate', body)
 
-export async function downloadDocx(part, draft) {
+export async function downloadDocx(part, draft, vault) {
   const r = await fetch('/api/draft/docx', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ part, draft }),
+    body: JSON.stringify({ part, draft, ...(vault || {}) }),
   })
+  if (r.status === 403) throw new Error('Wrong vault password')
+  if (r.status === 404) throw new Error('No vault for this case ID')
   if (!r.ok) throw new Error('Could not build the DOCX file')
+  const unknown = (r.headers.get('X-Unknown-Tokens') || '').split(',').filter(Boolean)
   const url = URL.createObjectURL(await r.blob())
   const a = Object.assign(document.createElement('a'), { href: url, download: `${part}.docx` })
   a.click()
   URL.revokeObjectURL(url)
+  return unknown
 }
 
 export const checkDraft = (body) => post('/api/draft/check', body)

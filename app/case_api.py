@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app import config
-from app.docs.extract_text import extract_text, ocr_available
+from app.docs.extract_text import extract_text, ocr_available, ocr_engine
 from app.facts.extract import extract_facts
 
 router = APIRouter(prefix="/api")
@@ -50,13 +50,13 @@ async def docs_extract(file: UploadFile):
         raise HTTPException(415, str(e))
     except Exception:
         raise HTTPException(422, "could not read this file")
-    return {"text": ex.text, "method": ex.method, "pages": ex.pages, "warnings": ex.warnings,
+    return {"text": ex.text, "method": ex.method, "pages": ex.pages, "warnings": ex.warnings, "engine": ex.engine,
             "chars": len(ex.text)}
 
 
 @router.get("/docs/ocr")
 def ocr_status():
-    return {"available": ocr_available()}
+    return {"available": ocr_available(), "engine": ocr_engine()}
 
 
 class TextIn(BaseModel):

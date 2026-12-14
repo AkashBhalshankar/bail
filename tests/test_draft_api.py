@@ -48,3 +48,31 @@ def test_check_endpoint():
 
 def test_bad_part_rejected():
     assert c.post("/api/draft/docx", json={"part": "x", "draft": {}}).status_code == 422
+
+
+def test_docx_unmasks_from_vault(tmp_path, monkeypatch):
+    import io
+
+    from docx import Document
+
+    from app import config
+    monkeypatch.setattr(config, "CASES_DIR", tmp_path)
+    text = "Accused Raju Kumar S/o Venkat Rao, aged 30. Raju Kumar denies."
+    hits = c.post("/api/mask/detect", json={"text": text}).json()["hits"]
+    items = [{"kind": h["kind"], "value": h["text"], "alias_of": h["alias_of"]} for h in hits]
+    masked = c.post("/api/mask/apply", json={"text": text, "items": items, "case_id": "D-1", "password": "pw"}).json()["masked"]
+    draft = {"petition": [{"kind": "para", "text": masked + " Accused 1 stays. Ref [1] [[PLACE]] [ACCUSED_9]."}], "authorities": []}
+
+    def docx_text(**extra):
+        r = c.post("/api/draft/docx", json={"part": "petition", "draft": draft, **extra})
+        return r, "\n".join(p.text for p in Document(io.BytesIO(r.content)).paragraphs) if r.status_code == 200 else ""
+
+    r, plain = docx_text()
+    assert "Raju Kumar" not in plain and "[ACCUSED_1]" in plain
+    r, plain = docx_text(case_id="D-1", password="pw")
+    assert "Raju Kumar" in plain and "Venkat Rao" in plain and "[ACCUSED_1]" not in plain
+    assert "Accused 1 stays" in plain and "[[PLACE]]" in plain
+    assert r.headers["x-unknown-tokens"] == "[ACCUSED_9]"
+    assert docx_text(case_id="D-1", password="bad")[0].status_code == 403
+    assert docx_text(case_id="NOPE", password="pw")[0].status_code == 404
+    assert docx_text(case_id="D-1")[0].status_code == 422

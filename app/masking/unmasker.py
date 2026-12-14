@@ -19,7 +19,8 @@ def _real(vault: Vault, tok: str) -> str | None:
     return e["variants"][0] if e else None
 
 
-def unmask(text: str, vault: Vault) -> UnmaskResult:
+def unmask(text: str, vault: Vault, strict: bool = False) -> UnmaskResult:
+    """strict: only [KIND_n] tokens. Use for our own documents, where 'Accused 1' is plain words."""
     unknown: list[str] = []
 
     def bracketed(m: re.Match) -> str:
@@ -31,6 +32,8 @@ def unmask(text: str, vault: Vault) -> UnmaskResult:
         return real
 
     text = _BRACKETED.sub(bracketed, text)
+    if strict:
+        return UnmaskResult(text, sorted(set(unknown)))
 
     def loose(m: re.Match) -> str:
         real = _real(vault, f"[{m.group(1).upper()}_{m.group(2)}]")

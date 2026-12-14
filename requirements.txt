@@ -11,3 +11,4 @@ spacy
 python-multipart
 rapidocr-onnxruntime
 pillow
+liteparse

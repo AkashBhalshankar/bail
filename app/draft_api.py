@@ -1,13 +1,16 @@
 """Drafting endpoints (template only, local). Real client data stays on this machine."""
 from datetime import date
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.drafting.citation_guard import check_draft
 from app.drafting.export_docx import note_docx, petition_docx
 from app.drafting.generator import Facts, generate
+from app.mask_api import _vault_path
+from app.masking.unmasker import unmask
+from app.masking.vault import Vault, WrongPassword
 from app.research.db import connect
 
 router = APIRouter(prefix="/api/draft")
@@ -65,6 +68,20 @@ class CheckIn(BaseModel):
 class DocxIn(BaseModel):
     part: str = Field(pattern="^(petition|note)$")
     draft: dict
+    case_id: str | None = None  # with password: put real values back from the vault
+    password: str | None = None
+
+
+def _unmask_all(obj, vault, unknown: set):
+    if isinstance(obj, str):
+        r = unmask(obj, vault, strict=True)
+        unknown.update(r.unknown_tokens)
+        return r.text
+    if isinstance(obj, list):
+        return [_unmask_all(x, vault, unknown) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _unmask_all(v, vault, unknown) for k, v in obj.items()}
+    return obj
 
 
 @router.post("/generate")
@@ -89,5 +106,20 @@ def check(body: CheckIn):
 
 @router.post("/docx")
 def docx(body: DocxIn):
-    data = petition_docx(body.draft) if body.part == "petition" else note_docx(body.draft)
-    return Response(data, media_type=DOCX, headers={"Content-Disposition": f'attachment; filename="{body.part}.docx"'})
+    draft, unknown = body.draft, set()
+    if body.case_id:
+        if not body.password:
+            raise HTTPException(422, "password needed to unmask")
+        path = _vault_path(body.case_id)
+        if not path.exists():
+            raise HTTPException(404, "no vault for this case")
+        try:
+            vault = Vault.load(path, body.password)
+        except WrongPassword:
+            raise HTTPException(403, "wrong password")
+        draft = _unmask_all(draft, vault, unknown)
+    data = petition_docx(draft) if body.part == "petition" else note_docx(draft)
+    headers = {"Content-Disposition": f'attachment; filename="{body.part}.docx"',
+               "X-Unknown-Tokens": ",".join(sorted(unknown)),
+               "Access-Control-Expose-Headers": "X-Unknown-Tokens"}
+    return Response(data, media_type=DOCX, headers=headers)

@@ -92,3 +92,28 @@ def test_fir_header_not_overmasked():
     from app.masking.detectors.combined import detect_all
     t = "Cr.No. 45/2024 of Miyapur P.S. Offence u/s 20(b) NDPS Act. Occ: Driver, aged 30."
     assert [t[s.start:s.end] for s in detect_all(t)] == ["Miyapur"]
+
+
+def test_ocr_engine_env(monkeypatch):
+    from app.docs import extract_text as et
+    monkeypatch.setenv("BAIL_OCR", "rapidocr")
+    assert et.ocr_engine() in ("rapidocr", "")
+    monkeypatch.setenv("BAIL_OCR", "nothing")
+    assert et.ocr_engine() == ""
+
+
+def test_telugu_scan_needs_ocria():
+    import os
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from app.docs import extract_text as et
+    font = "C:/Windows/Fonts/Nirmala.ttf"
+    if et.ocr_engine() != "ocria" or not os.path.exists(font):
+        pytest.skip("needs OCRia models and a Telugu font")
+    im = Image.new("RGB", (1300, 200), "white")
+    ImageDraw.Draw(im).text((40, 60), "నిందితుడు రాజు కుమార్ డ్రైవర్ హైదరాబాద్", font=ImageFont.truetype(font, 40), fill="black")
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    ex = extract_text("t.png", buf.getvalue())
+    assert ex.engine == "ocria" and sum("\u0c00" <= ch <= "\u0c7f" for ch in ex.text) > 15

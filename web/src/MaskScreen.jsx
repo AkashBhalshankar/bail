@@ -145,7 +145,7 @@ export default function MaskScreen({ onUseFacts }) {
     run(async () => {
       const d = await uploadDoc(file)
       setText(d.text)
-      setUpInfo({ name: file.name, method: d.method, pages: d.pages, warnings: d.warnings, chars: d.chars })
+      setUpInfo({ name: file.name, engine: d.engine, method: d.method, pages: d.pages, warnings: d.warnings, chars: d.chars })
       setHits(null)
       setRes(null)
       setFacts(null)
@@ -163,6 +163,7 @@ export default function MaskScreen({ onUseFacts }) {
     const out = Object.fromEntries(Object.entries(facts).map(([k, v]) => [k, v.value]))
     out.petitioner_name = firstToken('ACCUSED')
     out.address = firstToken('ADDRESS')
+    out._case_id = caseId
     return out
   }
 
@@ -190,7 +191,7 @@ export default function MaskScreen({ onUseFacts }) {
           </label>
           {upInfo && (
             <p className="mt-2 text-xs text-muted">
-              {upInfo.name}: {upInfo.pages} page(s), {upInfo.chars} characters, read by {upInfo.method}.
+              {upInfo.name}: {upInfo.pages} page(s), {upInfo.chars} characters, read by {upInfo.method}{upInfo.engine ? ` (${upInfo.engine})` : ''}.
               {upInfo.method !== 'text' && upInfo.method !== 'plain' && ' OCR can misread. Check the text below.'}
               {upInfo.warnings.map((w) => (
                 <span key={w} className="block text-warn">

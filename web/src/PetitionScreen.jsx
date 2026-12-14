@@ -232,7 +232,20 @@ export default function PetitionScreen({ selected, caseFacts }) {
     return () => clearTimeout(t)
   }, [draft?.petition, draft?.objections, draft?.note, dirty]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const dl = (part) => downloadDocx(part, draft).catch((e) => setErr(e.message))
+  const [vaultCase, setVaultCase] = useState(caseFacts?._case_id || '')
+  const [vaultPw, setVaultPw] = useState('')
+  const [note, setNote] = useState('')
+
+  const dl = async (part) => {
+    setErr('')
+    setNote('')
+    try {
+      const unknown = await downloadDocx(part, draft, vaultCase && vaultPw ? { case_id: vaultCase, password: vaultPw } : null)
+      if (unknown.length) setNote(`These tokens are not in the vault and were left as they are: ${unknown.join(', ')}`)
+    } catch (e) {
+      setErr(e.message)
+    }
+  }
 
   return (
     <main className="mx-auto grid max-w-7xl gap-6 p-6 pb-28 lg:grid-cols-[360px_1fr]">
@@ -320,6 +333,23 @@ export default function PetitionScreen({ selected, caseFacts }) {
                 Note and objections (DOCX)
               </button>
             </div>
+
+            <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-white p-3">
+              <label className="block">
+                <span className="text-sm text-muted">Case ID (to put real names back)</span>
+                <input className={field} value={vaultCase} onChange={(e) => setVaultCase(e.target.value)} />
+              </label>
+              <label className="block">
+                <span className="text-sm text-muted">Vault password</span>
+                <input type="password" className={field} value={vaultPw} onChange={(e) => setVaultPw(e.target.value)} />
+              </label>
+              <p className="basis-full text-xs text-muted">
+                {vaultCase && vaultPw
+                  ? 'The DOCX will contain real names. Names are restored only in the file, never on this screen.'
+                  : 'Leave blank to download with tokens like [ACCUSED_1].'}
+              </p>
+            </div>
+            {note && <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm text-warn">{note}</p>}
 
             {draft.guard.issues.map((i, k) => (
               <p key={k} className="rounded-lg bg-bad/10 px-3 py-2 text-sm text-bad">

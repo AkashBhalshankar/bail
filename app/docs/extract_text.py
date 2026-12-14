@@ -1,10 +1,12 @@
 """Read text from an uploaded file, locally. PDF text layer first, OCR for scanned pages and images."""
 import io
+import os
 from dataclasses import dataclass, field
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 MIN_PAGE_CHARS = 30  # fewer characters than this: treat the page as a scan
 _ocr = None
+_lp = None
 
 
 @dataclass
@@ -12,10 +14,19 @@ class Extracted:
     text: str
     method: str  # text | ocr | mixed | docx | plain
     pages: int = 1
+    engine: str = ""  # ocria | rapidocr, when OCR was used
     warnings: list[str] = field(default_factory=list)
 
 
-def ocr_available() -> bool:
+def _ocria_ready() -> bool:
+    try:
+        from liteparse import models
+        return any("ocria" in str(m).lower() for m in models.list())
+    except Exception:
+        return False
+
+
+def _rapid_ready() -> bool:
     try:
         import rapidocr_onnxruntime  # noqa: F401
         return True
@@ -23,12 +34,34 @@ def ocr_available() -> bool:
         return False
 
 
-def _ocr_image(png_or_bytes: bytes) -> str:
+def ocr_engine() -> str:
+    """BAIL_OCR = ocria | rapidocr | auto. OCRia reads Telugu; RapidOCR (Chinese/English models) does not."""
+    want = os.environ.get("BAIL_OCR", "auto").lower()
+    if want in ("ocria", "auto") and _ocria_ready():
+        return "ocria"
+    if want in ("rapidocr", "auto") and _rapid_ready():
+        return "rapidocr"
+    return ""
+
+
+def ocr_available() -> bool:
+    return bool(ocr_engine())
+
+
+def _ocr_ocria(data: bytes) -> str:
+    global _lp
+    if _lp is None:
+        from liteparse import LiteParse
+        _lp = LiteParse(ocr_backend="ocria-nano", output_format="text", quiet=True)
+    return _lp.parse(data).text  # bytes are parsed in memory, nothing is written to disk
+
+
+def _ocr_rapid(data: bytes) -> str:
     global _ocr
     if _ocr is None:
         from rapidocr_onnxruntime import RapidOCR
         _ocr = RapidOCR()
-    result, _ = _ocr(png_or_bytes)
+    result, _ = _ocr(data)
     if not result:
         return ""
     # keep reading order: top to bottom, then left to right, grouped into lines
@@ -41,6 +74,10 @@ def _ocr_image(png_or_bytes: bytes) -> str:
         else:
             lines.append([y, [(box[0][0], txt)]])
     return "\n".join(" ".join(t for _, t in sorted(ln[1])) for ln in lines)
+
+
+def _ocr_image(data: bytes) -> str:
+    return _ocr_ocria(data) if ocr_engine() == "ocria" else _ocr_rapid(data)
 
 
 def _pdf(data: bytes) -> Extracted:
@@ -61,7 +98,7 @@ def _pdf(data: bytes) -> Extracted:
         parts.append(_ocr_image(pix.tobytes("png")))
         used_ocr = True
     method = "mixed" if used_ocr and used_text else "ocr" if used_ocr else "text"
-    return Extracted("\n\n".join(parts).strip(), method, len(doc), warn)
+    return Extracted("\n\n".join(parts).strip(), method, len(doc), warn, ocr_engine() if used_ocr else "")
 
 
 def extract_text(filename: str, data: bytes) -> Extracted:
@@ -72,7 +109,7 @@ def extract_text(filename: str, data: bytes) -> Extracted:
     if ext in IMAGE_EXT:
         if not ocr_available():
             raise ValueError("OCR is not installed (pip install rapidocr-onnxruntime)")
-        return Extracted(_ocr_image(data).strip(), "ocr")
+        return Extracted(_ocr_image(data).strip(), "ocr", engine=ocr_engine())
     if ext == ".docx":
         from docx import Document
         d = Document(io.BytesIO(data))
