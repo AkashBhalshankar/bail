@@ -8,3 +8,6 @@ python-docx
 pyarrow
 pymupdf
 spacy
+python-multipart
+rapidocr-onnxruntime
+pillow

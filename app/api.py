@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from app.bail.default_bail import days_left, deadline, default_bail_days
+from app.case_api import router as case_router
 from app.mask_api import router as mask_router
 from app.draft_api import router as draft_router
 from app.research_api import router as research_router
@@ -12,6 +13,7 @@ from app.bail.rules import NDPS_QUANTITY, categorize, decide_route, s37_applies
 
 app = FastAPI(title="Advocate Bail Assistant")
 app.include_router(mask_router)
+app.include_router(case_router)
 app.include_router(research_router)
 app.include_router(draft_router)
 

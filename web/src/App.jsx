@@ -8,7 +8,7 @@ const TABS = [
   ['route', 'Bail route'],
   ['research', 'Research'],
   ['petition', 'Petition'],
-  ['mask', 'Mask'],
+  ['mask', 'Case and mask'],
 ]
 
 const load = () => {
@@ -52,6 +52,7 @@ function Tray({ selected, onRemove }) {
 export default function App() {
   const [tab, setTab] = useState('route')
   const [selected, setSelected] = useState(load)
+  const [caseFacts, setCaseFacts] = useState(null)
 
   useEffect(() => localStorage.setItem('authorities', JSON.stringify(selected)), [selected])
 
@@ -80,8 +81,15 @@ export default function App() {
       </header>
       {tab === 'route' && <RouteScreen />}
       {tab === 'research' && <ResearchScreen selected={selected} onPick={toggle} />}
-      {tab === 'petition' && <PetitionScreen selected={selected} />}
-      {tab === 'mask' && <MaskScreen />}
+      {tab === 'petition' && <PetitionScreen selected={selected} caseFacts={caseFacts} />}
+      {tab === 'mask' && (
+        <MaskScreen
+          onUseFacts={(f) => {
+            setCaseFacts(f)
+            setTab('petition')
+          }}
+        />
+      )}
       <Tray selected={selected} onRemove={toggle} />
     </div>
   )

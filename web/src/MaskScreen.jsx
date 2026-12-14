@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { applyMask, detectPII, unmaskText } from './api'
+import { useEffect, useState } from 'react'
+import { applyMask, detectPII, extractFacts, listCases, saveCase, unmaskText, uploadDoc } from './api'
 
 const field = 'w-full rounded-lg border border-line bg-white px-3 py-2'
 const btn = 'rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white disabled:opacity-50'
@@ -43,7 +43,23 @@ function Highlighted({ text, hits, rejected, onToggle }) {
   return <>{parts}</>
 }
 
-export default function MaskScreen() {
+const FACT_LABEL = {
+  crime_no: 'Crime no.',
+  crime_year: 'Year',
+  police_station: 'Police station',
+  sections: 'Sections',
+  ndps_sections: 'NDPS sections',
+  substance: 'Substance',
+  grams: 'Quantity (grams)',
+  arrest_date: 'Arrest date',
+  age: 'Age',
+  occupation: 'Occupation',
+  relation: 'Relation',
+  accused_no: 'Accused no.',
+  chargesheet_filed: 'Charge sheet filed',
+}
+
+export default function MaskScreen({ onUseFacts }) {
   const [text, setText] = useState(SAMPLE)
   const [hits, setHits] = useState(null)
   const [rejected, setRejected] = useState(new Set())
@@ -58,6 +74,14 @@ export default function MaskScreen() {
   const [unmasked, setUnmasked] = useState(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [upInfo, setUpInfo] = useState(null)
+  const [cases, setCases] = useState([])
+  const [facts, setFacts] = useState(null)
+  const [saved, setSaved] = useState('')
+
+  useEffect(() => {
+    listCases().then(setCases)
+  }, [])
 
   const run = (fn) => async () => {
     setBusy(true)
@@ -117,6 +141,37 @@ export default function MaskScreen() {
     setUnmasked(await unmaskText({ text: llm, case_id: caseId, password }))
   })
 
+  const upload = (file) =>
+    run(async () => {
+      const d = await uploadDoc(file)
+      setText(d.text)
+      setUpInfo({ name: file.name, method: d.method, pages: d.pages, warnings: d.warnings, chars: d.chars })
+      setHits(null)
+      setRes(null)
+      setFacts(null)
+    })()
+
+  const getFacts = run(async () => {
+    const f = (await extractFacts(res.masked)).facts
+    setFacts(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, { ...v, value: String(v.value) }])))
+    setSaved('')
+  })
+
+  const firstToken = (kind) => res.tokens.find((t) => t.kind === kind)?.token || ''
+
+  const flat = () => {
+    const out = Object.fromEntries(Object.entries(facts).map(([k, v]) => [k, v.value]))
+    out.petitioner_name = firstToken('ACCUSED')
+    out.address = firstToken('ADDRESS')
+    return out
+  }
+
+  const save = run(async () => {
+    await saveCase(caseId, { masked_text: res.masked, facts: flat() })
+    setSaved('Saved. Only masked text and facts are stored in the case.')
+    listCases().then(setCases)
+  })
+
   const accepted = hits ? hits.length - rejected.size : 0
 
   return (
@@ -124,6 +179,26 @@ export default function MaskScreen() {
       <section className="space-y-4">
         <div className="rounded-xl border border-line bg-card p-5">
           <h2 className="font-serif text-lg text-navy">1. Case text</h2>
+          <label className="mt-3 block text-sm text-muted">
+            Upload FIR, remand report or charge sheet (PDF, scan, photo, DOCX, TXT). Read on this computer only.
+            <input
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.docx,.txt"
+              className="mt-1 block text-ink"
+              onChange={(e) => e.target.files[0] && upload(e.target.files[0])}
+            />
+          </label>
+          {upInfo && (
+            <p className="mt-2 text-xs text-muted">
+              {upInfo.name}: {upInfo.pages} page(s), {upInfo.chars} characters, read by {upInfo.method}.
+              {upInfo.method !== 'text' && upInfo.method !== 'plain' && ' OCR can misread. Check the text below.'}
+              {upInfo.warnings.map((w) => (
+                <span key={w} className="block text-warn">
+                  {w}
+                </span>
+              ))}
+            </p>
+          )}
           <textarea
             className={`${field} mt-3 h-40 font-serif`}
             value={text}
@@ -184,7 +259,12 @@ export default function MaskScreen() {
             <div className="mt-3 grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="text-sm text-muted">Case ID</span>
-                <input className={field} value={caseId} onChange={(e) => setCaseId(e.target.value)} />
+                <input className={field} list="case-ids" value={caseId} onChange={(e) => setCaseId(e.target.value)} />
+                <datalist id="case-ids">
+                  {cases.map((c) => (
+                    <option key={c.id} value={c.id} />
+                  ))}
+                </datalist>
               </label>
               <label className="block">
                 <span className="text-sm text-muted">Vault password</span>
@@ -252,7 +332,45 @@ export default function MaskScreen() {
 
         {res && (
           <div className="rounded-xl border border-line bg-card p-5">
-            <h2 className="font-serif text-lg text-navy">4. Unmask the LLM reply</h2>
+            <h2 className="font-serif text-lg text-navy">4. Case facts</h2>
+            <p className="mt-1 text-sm text-muted">Read from the masked text. Check each value against the document.</p>
+            <button className={`${btn} mt-3`} onClick={getFacts} disabled={busy || !res.leak.ok}>
+              Extract facts
+            </button>
+            {facts && (
+              <>
+                {Object.keys(facts).length === 0 && <p className="mt-3 text-sm text-warn">No facts found. Fill them in the Petition tab.</p>}
+                <div className="mt-3 space-y-2">
+                  {Object.entries(facts).map(([k, v]) => (
+                    <label key={k} className="block">
+                      <span className="text-sm text-muted">{FACT_LABEL[k] || k}</span>
+                      <input
+                        className={field}
+                        value={v.value}
+                        onChange={(e) => setFacts((p) => ({ ...p, [k]: { ...p[k], value: e.target.value } }))}
+                      />
+                      <span className="block text-xs text-muted">From: "{v.evidence}"</span>
+                      {v.note && <span className="block text-xs text-warn">{v.note}</span>}
+                    </label>
+                  ))}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button className={btn} onClick={save} disabled={busy || !caseId}>
+                    Save to case
+                  </button>
+                  <button className={btn} onClick={() => onUseFacts(flat())}>
+                    Use in Petition
+                  </button>
+                </div>
+                {saved && <p className="mt-2 text-sm text-ok">{saved}</p>}
+              </>
+            )}
+          </div>
+        )}
+
+        {res && (
+          <div className="rounded-xl border border-line bg-card p-5">
+            <h2 className="font-serif text-lg text-navy">5. Unmask the LLM reply</h2>
             <textarea
               className={`${field} mt-3 h-28 font-serif`}
               placeholder="Paste text containing tokens like [ACCUSED_1]"

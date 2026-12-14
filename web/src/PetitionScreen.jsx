@@ -128,9 +128,21 @@ function Paper({ blocks, editing, onChange, onRemove, onAdd }) {
   )
 }
 
-export default function PetitionScreen({ selected }) {
+const TEXT_FACTS = ['petitioner_name', 'relation', 'occupation', 'address', 'police_station', 'crime_no', 'crime_year', 'sections', 'arrest_date', 'substance', 'grams', 'age']
+
+function formFromFacts(cf) {
+  const out = {}
+  TEXT_FACTS.forEach((k) => {
+    if (cf[k] !== undefined && cf[k] !== '') out[k] = cf[k]
+  })
+  if (cf.chargesheet_filed) out.chargesheet_filed = cf.chargesheet_filed === 'true'
+  if (cf.substance || cf.grams) out.ndps = true
+  return out
+}
+
+export default function PetitionScreen({ selected, caseFacts }) {
   const [subs, setSubs] = useState({})
-  const [f, setF] = useState(INITIAL)
+  const [f, setF] = useState(() => ({ ...INITIAL, ...(caseFacts ? formFromFacts(caseFacts) : {}) }))
   const [draft, setDraft] = useState(() => {
     try {
       return JSON.parse(sessionStorage.getItem('draft') || 'null')

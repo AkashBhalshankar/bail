@@ -20,7 +20,9 @@ _NOT_NAME = {
     "prosecution", "counsel", "advocate", "order", "judgment", "bail", "ganja", "contraband",
     "department", "laboratory", "bureau", "commission", "authority", "force", "board", "corporation",
     "bank", "ltd", "limited", "office", "forensic", "excise", "ps", "pp", "smt", "sri", "shri", "mr",
-    "mrs", "ms", "dr", "sub-inspector", "inspector", "constable", "sections", "ndps", "hon", "hon'ble", "honourable", "s/o", "d/o", "w/o", "c/o",
+    "mrs", "ms", "dr", "sub-inspector", "inspector", "constable", "sections", "ndps", "hon", "offence", "driver", "farmer", "labourer", "laborer", "coolie", "student",
+    "business", "businessman", "agriculture", "mechanic", "cleaner", "painter", "tailor", "unemployed",
+    "housewife", "occ", "occupation", "hon'ble", "honourable", "s/o", "d/o", "w/o", "c/o",
     "bihar", "kerala", "karnataka", "maharashtra", "delhi", "gujarat", "punjab", "rajasthan",
     "haryana", "odisha", "assam", "bengal", "tamil", "nadu", "andhra", "pradesh", "uttar", "madhya",
 }
