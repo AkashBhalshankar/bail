@@ -1,18 +1,20 @@
 """Default bail day limits and deadline counter. Source: plan.md section 7."""
 from datetime import date, timedelta
 
-from .rules import Category
+from .rules import Category, S37_SECTIONS
 
 
 def default_bail_days(
     *,
     ndps_category: Category | None = None,
+    ndps_sections: set[str] | None = None,
     death_life_or_min_10yrs: bool = False,
 ) -> int:
-    """NDPS commercial: 180. NDPS small/intermediate: 60. Others: 90 if death/life/min 10 yrs, else 60.
-    Verify intermediate-quantity rule with the advocate."""
+    """Baseline investigation period. Confirm extensions, charge-sheet timing, and current law."""
+    if ndps_category == Category.COMMERCIAL or (ndps_sections or set()) & S37_SECTIONS:
+        return 180
     if ndps_category is not None:
-        return 180 if ndps_category == Category.COMMERCIAL else 60
+        return 60
     return 90 if death_life_or_min_10yrs else 60
 
 

@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS judgments (
   verified_at TEXT,         -- ISO date
   source TEXT,
   source_url TEXT,
+  verification_url TEXT,
+  verified_scope TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL DEFAULT '',
   added_by TEXT
 );
 CREATE TABLE IF NOT EXISTS paragraphs (
@@ -34,6 +37,23 @@ CREATE VIRTUAL TABLE IF NOT EXISTS para_fts USING fts5(
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS judg_fts USING fts5(
   name, citation, citation_alt, holding, tags, judgment_id UNINDEXED, tokenize='porter unicode61'
+);
+CREATE TABLE IF NOT EXISTS paragraph_embeddings (
+  judgment_id TEXT NOT NULL,
+  para_no INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  text_hash TEXT NOT NULL,
+  dimensions INTEGER NOT NULL,
+  vector BLOB NOT NULL,
+  PRIMARY KEY (judgment_id, para_no, model)
+);
+CREATE INDEX IF NOT EXISTS paragraph_embeddings_model_idx ON paragraph_embeddings(model);
+CREATE TABLE IF NOT EXISTS legal_source_reviews (
+  source_id TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL,
+  advocate TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(source_id, reviewed_at)
 );
 """
 
@@ -51,7 +71,10 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
     cols = {r["name"] for r in con.execute("PRAGMA table_info(judgments)")}
-    for c in ("verified_by", "verified_at"):  # older databases
+    for c in ("verified_by", "verified_at", "verification_url", "verified_scope", "content_hash"):  # older databases
         if c not in cols:
-            con.execute(f"ALTER TABLE judgments ADD COLUMN {c} TEXT")
+            declaration = "TEXT NOT NULL DEFAULT ''" if c in {"verified_scope", "content_hash"} else "TEXT"
+            con.execute(f"ALTER TABLE judgments ADD COLUMN {c} {declaration}")
+    # Old manual flags had no traceable source; they must be reviewed again.
+    con.execute("UPDATE judgments SET verified=0, verified_by=NULL, verified_at=NULL WHERE verified=1 AND verification_url IS NULL")
     return con

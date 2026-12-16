@@ -4,11 +4,11 @@ import PetitionScreen from './PetitionScreen'
 import ResearchScreen from './ResearchScreen'
 import RouteScreen from './RouteScreen'
 
-const TABS = [
-  ['route', 'Bail route'],
-  ['research', 'Research'],
-  ['petition', 'Petition'],
-  ['mask', 'Case and mask'],
+const STEPS = [
+  ['case', 'Case papers', 'Upload & mask'],
+  ['route', 'Bail plan', 'Review route'],
+  ['research', 'Authorities', 'Find support'],
+  ['petition', 'Petition', 'Build your draft'],
 ]
 
 const load = () => {
@@ -23,23 +23,18 @@ function Tray({ selected, onRemove }) {
   const [open, setOpen] = useState(false)
   if (!selected.length) return null
   return (
-    <div className="fixed inset-x-0 bottom-0 z-10 flex justify-center p-3">
-      <div className="w-full max-w-xl rounded-xl border border-gold bg-card shadow-lg">
-        <button onClick={() => setOpen(!open)} className="flex w-full items-center justify-between px-4 py-3 font-medium text-navy">
-          <span>{selected.length} selected for petition</span>
-          <span className="text-sm text-gold">{open ? 'Hide' : 'Show'}</span>
+    <div className="authority-tray">
+      <div className="tray-inner">
+        <button onClick={() => setOpen(!open)} className="tray-toggle">
+          <span><b>{selected.length}</b> authorities ready for your draft</span>
+          <span className="tray-action">{open ? 'Hide list' : 'View list'} ↓</span>
         </button>
         {open && (
-          <ol className="max-h-64 space-y-2 overflow-auto border-t border-line px-4 py-3 text-sm">
+          <ol className="tray-list">
             {selected.map((s, i) => (
-              <li key={s.id} className="flex items-start justify-between gap-3">
-                <span>
-                  <b>[{i + 1}]</b> {s.name}
-                  <span className="text-muted"> {s.cite}</span>
-                </span>
-                <button onClick={() => onRemove(s)} className="text-bad underline">
-                  remove
-                </button>
+              <li key={s.id}>
+                <span><b>[{i + 1}]</b> {s.name} <small>{s.cite}</small></span>
+                <button onClick={() => onRemove(s)}>Remove</button>
               </li>
             ))}
           </ol>
@@ -50,9 +45,11 @@ function Tray({ selected, onRemove }) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState('route')
+  const [tab, setTab] = useState('case')
   const [selected, setSelected] = useState(load)
   const [caseFacts, setCaseFacts] = useState(null)
+  const [vaultCaseId, setVaultCaseId] = useState(() => `CASE-${Date.now().toString(36).toUpperCase()}`)
+  const [vaultPassword, setVaultPassword] = useState('')
 
   useEffect(() => localStorage.setItem('authorities', JSON.stringify(selected)), [selected])
 
@@ -63,33 +60,41 @@ export default function App() {
         : [...s, { id: c.id, name: c.name, cite: c.citation_alt || c.citation || '' }],
     )
 
+  const stepIndex = STEPS.findIndex(([id]) => id === tab)
+
   return (
-    <div className="min-h-screen">
-      <header className="flex items-center gap-6 bg-navy px-6 py-4 text-cream">
-        <h1 className="font-serif text-xl">Advocate Bail Assistant</h1>
-        <nav className="flex gap-1">
-          {TABS.map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setTab(id)}
-              className={`rounded-md px-3 py-1 text-sm ${tab === id ? 'bg-gold text-white' : 'text-cream/80 hover:bg-white/10'}`}
-            >
-              {label}
+    <div className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#top" onClick={() => setTab('case')} aria-label="BailBuddy home">
+          <span className="brand-mark">b.</span>
+          <span>BailBuddy<small>YOUR CASE, STEP BY STEP</small></span>
+        </a>
+        <span className="local-badge"><i /> Private on this device</span>
+      </header>
+
+      <main id="top" className="workspace">
+        <section className="welcome-block">
+          <p className="eyebrow">LET’S GET STARTED</p>
+          <h1>Make your next move <span>clear.</span></h1>
+          <p className="welcome-copy">From case papers to a review-ready bail draft, all in one place.</p>
+        </section>
+
+        <nav className="stepper" aria-label="Case workflow">
+          {STEPS.map(([id, label, hint], i) => (
+            <button key={id} className={`step ${tab === id ? 'active' : ''} ${i < stepIndex ? 'complete' : ''}`} onClick={() => setTab(id)} aria-current={tab === id ? 'step' : undefined}>
+              <span className="step-number">{i < stepIndex ? '✓' : `0${i + 1}`}</span>
+              <span className="step-text"><b>{label}</b><small>{hint}</small></span>
             </button>
           ))}
         </nav>
-      </header>
-      {tab === 'route' && <RouteScreen />}
-      {tab === 'research' && <ResearchScreen selected={selected} onPick={toggle} />}
-      {tab === 'petition' && <PetitionScreen selected={selected} caseFacts={caseFacts} />}
-      {tab === 'mask' && (
-        <MaskScreen
-          onUseFacts={(f) => {
-            setCaseFacts(f)
-            setTab('petition')
-          }}
-        />
-      )}
+
+        <section className="screen-wrap">
+          {tab === 'case' && <MaskScreen selected={selected} onPickAuthority={toggle} caseId={vaultCaseId} onCaseIdChange={setVaultCaseId} password={vaultPassword} onPasswordChange={setVaultPassword} onUseFacts={(f) => { setCaseFacts(f); setTab('route') }} />}
+          {tab === 'route' && <RouteScreen caseFacts={caseFacts} />}
+          {tab === 'research' && <ResearchScreen selected={selected} onPick={toggle} caseFacts={caseFacts} />}
+          {tab === 'petition' && <PetitionScreen selected={selected} caseFacts={caseFacts} vaultPassword={vaultPassword} />}
+        </section>
+      </main>
       <Tray selected={selected} onRemove={toggle} />
     </div>
   )

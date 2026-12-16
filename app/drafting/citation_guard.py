@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 _CITE = [
     re.compile(r"\(\d{4}\)\s*\d+\s*SCC\s*\d+"),
     re.compile(r"\d{4}\s+SCC\s+OnLine\s+\w+\s+\d+"),
+    re.compile(r"\b20\d{2}\s+INSC\s+\d+\b", re.I),
+    re.compile(r"\bAIR\s+20\d{2}\s+(?:SC|TS|AP)\s+\d+\b", re.I),
     re.compile(r"\[\d{4}\]\s*\d+\s*S\.?C\.?R\.?\s*\d+"),
 ]
 _REF = re.compile(r"\[(P?\d{1,3})\]|\[Ref-(\d{1,3})\]")
@@ -47,20 +49,27 @@ class GuardReport:
 def check_draft(con: sqlite3.Connection, text: str, *, n_refs: int = 0, n_prosecution_refs: int = 0,
                 allowed_ids: list[str] | None = None) -> GuardReport:
     rep = GuardReport()
-    rows = con.execute("SELECT id, name, citation, citation_alt FROM judgments").fetchall()
+    rows = con.execute("SELECT id, name, citation, citation_alt, verified, verification_url FROM judgments").fetchall()
     known_cites = {norm_cite(c) for r in rows for c in (r["citation"], r["citation_alt"]) if c}
+    verified_cites = {norm_cite(c) for r in rows if r["verified"] and r["verification_url"]
+                      for c in (r["citation"], r["citation_alt"]) if c}
     name_tokens = [set(_tokens(r["name"])) for r in rows]
 
     for rx in _CITE:
         for m in rx.finditer(text):
             if norm_cite(m.group()) not in known_cites:
                 rep.issues.append(Issue("unknown_citation", m.group(), "not in the local library"))
+            elif norm_cite(m.group()) not in verified_cites:
+                rep.issues.append(Issue("unverified_citation", m.group(), "no advocate verification record with an official source link"))
 
     for m in _VS.finditer(text):
         left, right = _tokens(m.group(1))[-2:], _tokens(m.group(2))[:2]
         want = set(left + right)
-        if want and not any(want <= toks for toks in name_tokens):
+        matching = [r for r, toks in zip(rows, name_tokens) if want and want <= toks]
+        if want and not matching:
             rep.issues.append(Issue("unknown_case", m.group(0).strip(), "no such case in the local library"))
+        elif matching and not any(r["verified"] and r["verification_url"] for r in matching):
+            rep.issues.append(Issue("unverified_authority", m.group(0).strip(), "check the case against an official report before relying on it"))
 
     for m in _REF.finditer(text):
         ref = m.group(1) or m.group(2)
@@ -68,20 +77,16 @@ def check_draft(con: sqlite3.Connection, text: str, *, n_refs: int = 0, n_prosec
         if n < 1 or n > (n_prosecution_refs if pros else n_refs):
             rep.issues.append(Issue("bad_ref", m.group(0), "reference has no matching authority"))
 
-    pool = (
-        [r["text"] for i in allowed_ids for r in con.execute("SELECT text FROM paragraphs WHERE judgment_id=?", (i,))]
-        if allowed_ids is not None
-        else None
-    )
+    verified_ids = {r["id"] for r in rows if r["verified"] and r["verification_url"]}
+    quote_ids = verified_ids if allowed_ids is None else verified_ids & set(allowed_ids)
+    pool = [r["text"] for i in quote_ids
+            for r in con.execute("SELECT text FROM paragraphs WHERE judgment_id=?", (i,))]
     normed = [norm_text(p) for p in pool] if pool is not None else None
     for m in _QUOTE.finditer(text):
         q = norm_text(m.group(1))
         if len(q.split()) < 5:
             continue
-        if normed is not None:
-            found = any(q in p for p in normed)
-        else:
-            found = bool(con.execute("SELECT 1 FROM para_fts WHERE para_fts MATCH ? LIMIT 1", (f'"{q}"',)).fetchone())
+        found = any(q in p for p in normed)
         if not found:
             rep.issues.append(Issue("bad_quote", m.group(1)[:80], "quoted words not found in the stored judgment"))
     return rep

@@ -88,17 +88,23 @@ def _pdf(data: bytes) -> Extracted:
         t = page.get_text().strip()
         if len(t) >= MIN_PAGE_CHARS:
             used_text = True
-            parts.append(t)
+            parts.append(f"[DOCUMENT_PAGE_{i}]\n{t}")
             continue
         if not ocr_available():
             warn.append(f"page {i} looks scanned and OCR is not installed")
-            parts.append(t)
+            parts.append(f"[DOCUMENT_PAGE_{i}]\n{t}")
             continue
         pix = page.get_pixmap(dpi=200)
-        parts.append(_ocr_image(pix.tobytes("png")))
+        parts.append(f"[DOCUMENT_PAGE_{i}]\n{_ocr_image(pix.tobytes('png'))}")
         used_ocr = True
     method = "mixed" if used_ocr and used_text else "ocr" if used_ocr else "text"
-    return Extracted("\n\n".join(parts).strip(), method, len(doc), warn, ocr_engine() if used_ocr else "")
+    return Extracted(
+        "\n\n".join(parts).strip(),
+        method,
+        pages=len(doc),
+        engine=ocr_engine() if used_ocr else "",
+        warnings=warn,
+    )
 
 
 def extract_text(filename: str, data: bytes) -> Extracted:
@@ -109,7 +115,7 @@ def extract_text(filename: str, data: bytes) -> Extracted:
     if ext in IMAGE_EXT:
         if not ocr_available():
             raise ValueError("OCR is not installed (pip install rapidocr-onnxruntime)")
-        return Extracted(_ocr_image(data).strip(), "ocr", engine=ocr_engine())
+        return Extracted(f"[DOCUMENT_PAGE_1]\n{_ocr_image(data).strip()}", "ocr", engine=ocr_engine())
     if ext == ".docx":
         from docx import Document
         d = Document(io.BytesIO(data))

@@ -19,6 +19,7 @@ _UNIT_G = {"kg": 1000, "kgs": 1000, "kilogram": 1000, "kilograms": 1000, "kilo":
 _DATE_NUM = r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})"
 _DATE_TXT = r"(\d{1,2})(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?([A-Za-z]{3,9})[,.]?[ \t]+(\d{4})"
 _QTY = re.compile(r"(\d+(?:[.,]\d+)?)[ \t]*(kgs?|kilograms?|kilo|gms?|grams?|grms?|mg|g)\b", re.I)
+_PAGE_MARKER = re.compile(r"\[DOCUMENT_PAGE_(\d+)\]")
 
 
 def _parse_date(m_num, m_txt) -> date | None:
@@ -45,11 +46,44 @@ def _find_date(text: str) -> tuple[date, str] | None:
 
 
 def _field(value, evidence: str) -> dict:
-    return {"value": value, "evidence": re.sub(r"\s+", " ", evidence).strip()[:160]}
+    return {
+        "value": value,
+        "evidence": re.sub(r"\s+", " ", evidence).strip()[:160],
+        "source": "uploaded document text",
+        "requires_confirmation": True,
+    }
+
+
+def _normal_space(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _page_for_evidence(text: str, evidence: str) -> int | None:
+    markers = list(_PAGE_MARKER.finditer(text))
+    if not markers:
+        return None
+    anchor = evidence.split(";", 1)[0]
+    anchor = _normal_space(anchor)
+    if not anchor:
+        return None
+    for i, marker in enumerate(markers):
+        stop = markers[i + 1].start() if i + 1 < len(markers) else len(text)
+        if anchor in _normal_space(text[marker.end():stop]):
+            return int(marker.group(1))
+    # Normalized evidence can include punctuation/line-break differences; try a shorter unique phrase.
+    words = anchor.split()
+    short = " ".join(words[: min(5, len(words))])
+    if len(short) < 4:
+        return None
+    for i, marker in enumerate(markers):
+        stop = markers[i + 1].start() if i + 1 < len(markers) else len(text)
+        if short in _normal_space(text[marker.end():stop]):
+            return int(marker.group(1))
+    return None
 
 
 def _sections(text: str, out: dict) -> None:
-    m = re.search(r"(?i)\b(?:u/s|u/sec|under\s+sections?|sections?|sec\.?)[ \t.:]*([^\n]{3,120})", text)
+    m = re.search(r"(?i)\b(?:u/s|u/sec|under\s+sections?|sections?|sec\.?)\b[ \t.:]*\n?[ \t]*([^\n]{3,120})", text)
     if not m:
         return
     seg = m.group(1)
@@ -78,19 +112,42 @@ def _substance_qty(text: str, out: dict) -> None:
     for s in sentence:
         if re.search(rf"\b{re.escape(best[2])}\b|{best[1]}", s, re.I):
             for q in _QTY.finditer(s):
-                val = float(q.group(1).replace(",", ".")) * _UNIT_G[q.group(2).lower()]
+                raw_value = q.group(1)
+                normalized = raw_value.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw_value) else raw_value.replace(",", ".")
+                val = float(normalized) * _UNIT_G[q.group(2).lower()]
                 quantities.append((val, q.group(0), s))
     if quantities:
-        val, raw, s = max(quantities)
-        out["grams"] = _field(round(val, 3), raw)
-        if len({round(q[0], 3) for q in quantities}) > 1:
-            out["grams"]["note"] = "several quantities found, largest taken: " + ", ".join(
-                dict.fromkeys(q[1] for q in quantities))
+        distinct = sorted({round(q[0], 3) for q in quantities})
+        if len(distinct) > 1:
+            values = list(dict.fromkeys(q[1] for q in quantities))
+            out["grams"] = _field("", "; ".join(values))
+            out["grams"]["conflict"] = values
+            out["grams"]["note"] = "Several quantities appear; choose the quantity that applies to this accused from the seizure record."
+        else:
+            val, raw, _ = quantities[0]
+            out["grams"] = _field(round(val, 3), raw)
 
 
 def extract_facts(text: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    if m := re.search(r"(?i)\b(?:cr(?:ime)?\.?\s*no\.?|fir\s*no\.?)[ \t.:]*(\d{1,5})[ \t]*(?:/|of)[ \t]*(\d{4})", text):
+    # Preserve only masked tokens for identity fields; never extract the real name here.
+    if m := re.search(
+        r"(?i)\b(?:accused\s+name|name\s+of\s+accused|petitioner(?:\s+name)?)\s*[:#.-]?\s*(\[[A-Z]+_\d+\])",
+        text,
+    ):
+        out["petitioner_name"] = _field(m.group(1), m.group(0))
+    if m := re.search(
+        r"(?i)\b(?:accused|petitioner)(?:'s)?\s+(?:residential\s+)?address\s*[:#.-]?\s*([^\n;]{2,140})",
+        text,
+    ):
+        value = re.split(r"(?i)\s+(?:contact|phone|mobile|age|occupation)\b|\s+\d{1,2}\.\s+", m.group(1), maxsplit=1)[0].strip(" ,.-")
+        # Keep a labeled address only when masking has tokenized its identifying parts.
+        if value and re.search(r"\[[A-Z]+_\d+\]", value):
+            out["address"] = _field(value, m.group(0)[: len(value) + 40])
+    m = re.search(r"(?i)\b(?:cr(?:ime)?\.?\s*(?:no\.?|number)|fir\s*(?:no\.?|number))[ \t.:]*(\d{1,5})[ \t]*(?:/|of)[ \t]*(\d{4})", text)
+    if not m:
+        m = re.search(r"(?im)^\s*(?:\d+\.\s*)?(?:cr(?:ime)?\s*(?:no\.?|number)|fir\s*(?:no\.?|number))[^\n]*\n\s*(\d{1,5})\s*/\s*(\d{4})", text)
+    if m:
         out["crime_no"] = _field(m.group(1), m.group(0))
         out["crime_year"] = _field(m.group(2), m.group(0))
     if m := re.search(r"(\[PLACE_\d+\])[ \t]+(?:P\.?S\.?|Police[ \t]Station)\b", text) or \
@@ -98,9 +155,16 @@ def extract_facts(text: str) -> dict[str, dict]:
         out["police_station"] = _field(m.group(1), m.group(0))
     _sections(text, out)
     _substance_qty(text, out)
-    if m := re.search(r"(?i)\barrest(?:ed)?\b[^\n]{0,80}", text):
+    arrest_dates = []
+    for m in re.finditer(r"(?i)\barrest(?:ed)?\b[^\n]{0,120}", text):
         if d := _find_date(m.group(0)):
-            out["arrest_date"] = _field(d[0].isoformat(), m.group(0)[:120])
+            arrest_dates.append((d[0], m.group(0)[:120]))
+    if arrest_dates:
+        out["arrest_date"] = _field(arrest_dates[0][0].isoformat(), arrest_dates[0][1])
+        distinct = sorted({d.isoformat() for d, _ in arrest_dates})
+        if len(distinct) > 1:
+            out["arrest_date"]["conflict"] = distinct
+            out["arrest_date"]["note"] = "More than one arrest date appears near an arrest reference; confirm against the arrest memo."
     if m := re.search(r"(?i)\b(?:aged|age)[ \t:]*(\d{2})\b", text):
         out["age"] = _field(int(m.group(1)), m.group(0))
     if m := re.search(r"(?i)\bocc(?:upation)?[ \t.:-]+([A-Za-z ]{3,30}?)(?=[,;.\n]|\s+R/o|\s+aged)", text):
@@ -109,6 +173,19 @@ def extract_facts(text: str) -> dict[str, dict]:
         out["relation"] = _field(m.group(1), m.group(0))
     if m := re.search(r"(?i)\b(?:accused[ \t]*(?:no\.?)?|A[-.]?)[ \t]*(\d{1,2})\b", text):
         out["accused_no"] = _field(m.group(1), m.group(0))
-    if m := re.search(r"(?i)\b(charge[- ]?sheet|final report|challan)[^\n]{0,60}(filed|submitted)", text):
-        out["chargesheet_filed"] = _field(True, m.group(0))
+    for m in re.finditer(
+        r"(?i)\b(?:no\s+)?(?:charge[- ]?sheet|final report|challan)\b[^\n.!?;]{0,100}\b(?:filed|submitted)\b",
+        text,
+    ):
+        evidence = m.group(0)
+        not_filed = bool(re.search(
+            r"(?i)\bno\s+(?:charge[- ]?sheet|final report|challan)\b|\bnot\b|\bnever\b|\byet\s+to\b|\b(?:may|might|will|shall)\s+be\b",
+            evidence,
+        ))
+        out["chargesheet_filed"] = _field(not not_filed, evidence)
+        break
+    for fact in out.values():
+        page = _page_for_evidence(text, fact.get("evidence", ""))
+        if page is not None:
+            fact["page"] = page
     return out

@@ -7,6 +7,7 @@ from datetime import date
 
 from app.bail.default_bail import days_left, deadline, default_bail_days
 from app.bail.rules import NDPS_QUANTITY, Route, categorize, decide_route, s37_applies
+from app.accuracy import rules_metadata
 from app.research.search import best_paragraph
 
 from .authorities import Authority, load_authorities
@@ -25,7 +26,7 @@ ROUTE_TITLE = {
 
 # ground -> (regex on the authority's one-line holding, tags that also qualify, words to find the paragraph)
 GROUNDS = {
-    "bail_not_punishment": (r"punish|not jail|bail guidelines|bail is the rule", set(), "bail not punishment liberty pre-trial detention"),
+    "bail_not_punishment": (r"punish|not jail|bail guidelines|bail is the rule", {"bail"}, "bail not punishment liberty pre-trial detention"),
     "prolonged": (r"prolong|speedy|art\.? ?21|detention|custody", {"prolonged"}, "prolonged incarceration custody article 21 speedy trial"),
     "s37": (r"s\.? ?37|reasonable grounds", {"s37"}, "section 37 twin conditions reasonable grounds"),
     "s67": (r"s\.? ?67", {"s67"}, "section 67 statement confession inadmissible"),
@@ -59,21 +60,23 @@ class Facts:
     crime_no: str = ""
     crime_year: str = ""
     sections: str = ""
-    arrested: bool = True
+    arrested: bool | None = None
     arrest_date: date | None = None
-    chargesheet_filed: bool = False
-    bailable: bool = False
-    before_magistrate: bool = False
-    death_life_or_min_10yrs: bool = False
+    chargesheet_filed: bool | None = None
+    bailable: bool | None = None
+    before_magistrate: bool | None = None
+    death_life_or_min_10yrs: bool | None = None
+    extension_granted: bool | None = None
+    extended_deadline: date | None = None
     substance: str | None = None
     grams: float | None = None
     ndps_sections: list[str] = field(default_factory=list)
     earlier_bail: str = ""
-    denies_allegations: bool = True
-    no_antecedents: bool = True
+    denies_allegations: bool = False
+    no_antecedents: bool = False
     antecedents: str = ""
-    fixed_residence: bool = True
-    cooperating: bool = True
+    fixed_residence: bool = False
+    cooperating: bool = False
     s67_statement_only: bool = False
     trial_delay: bool = False
     s37_basis: str = ""
@@ -96,7 +99,8 @@ class _Refs:
         fall back to the issue tags found in the judgment text."""
         rx, tags, _ = GROUNDS[ground]
         by_holding = [a for a in pool if re.search(rx, a.holding, re.I)]
-        return (by_holding or [a for a in pool if tags & a.tags and not a.holding])[:2]
+        by_tags = [a for a in pool if tags & a.tags and a not in by_holding]
+        return (by_holding + by_tags)[:2]
 
     def cite(self, ground: str) -> str:
         picked = self._pick(ground, self.accused)
@@ -146,22 +150,26 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
     refs = _Refs(con, auths)
 
     category = categorize(f.substance, f.grams) if f.substance and f.grams is not None else None
-    limit = default_bail_days(ndps_category=category, death_life_or_min_10yrs=f.death_life_or_min_10yrs)
-    custody = (today - f.arrest_date).days if f.arrested and f.arrest_date else 0
+    limit = default_bail_days(ndps_category=category, ndps_sections=set(f.ndps_sections),
+                              death_life_or_min_10yrs=bool(f.death_life_or_min_10yrs))
+    if ((category == Category.COMMERCIAL or set(f.ndps_sections) & {"19", "24", "27A"})
+            and f.extension_granted and f.extended_deadline and f.arrest_date):
+        limit = max(limit, (f.extended_deadline - f.arrest_date).days)
+    custody = (today - f.arrest_date).days if f.arrested and f.arrest_date else None
     route = decide_route(
         bailable=f.bailable, arrested=f.arrested, chargesheet_filed=f.chargesheet_filed,
-        days_in_custody=custody, default_limit=limit, before_magistrate=f.before_magistrate,
+        days_in_custody=custody or 0, default_limit=limit, before_magistrate=bool(f.before_magistrate),
     )
     s37 = s37_applies(category, set(f.ndps_sections))
     court = f.court_name or (HC if route.route in (Route.REGULAR_COURT, Route.ANTICIPATORY) else LOWER)
-    prolonged = custody >= PROLONGED_DAYS or f.trial_delay
+    prolonged = custody is not None and (custody >= PROLONGED_DAYS or f.trial_delay)
 
     # ---- heading
     b = [
         _blk("center_bold", court),
         _blk("center", "CRIMINAL PETITION No. [[NUMBER]] of " + str(today.year)),
         _blk("left", "Between:"),
-        _blk("left", f"{ph(f.petitioner_name, 'PETITIONER NAME')}{', ' + f.relation if f.relation else ''}   ... PETITIONER (Accused No. {f.accused_no})"),
+        _blk("left", f"{ph(f.petitioner_name, 'PETITIONER NAME')}{', ' + f.relation if f.relation else ''}   ... PETITIONER (Accused No. {ph(f.accused_no, 'ACCUSED NUMBER')})"),
         _blk("left", "And"),
         _blk("left", f"{f.respondent}   ... RESPONDENT"),
         _blk("center_bold", ROUTE_TITLE[route.route]),
@@ -179,13 +187,13 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
         who += " The petitioner has a permanent residence at the said address and is not likely to abscond."
     facts.append(who)
     facts.append(
-        f"The petitioner is arrayed as Accused No. {f.accused_no} in Crime No. {ph(f.crime_no, 'CRIME NO')}/{ph(f.crime_year, 'YEAR')} "
+        f"The petitioner is arrayed as Accused No. {ph(f.accused_no, 'ACCUSED NUMBER')} in Crime No. {ph(f.crime_no, 'CRIME NO')}/{ph(f.crime_year, 'YEAR')} "
         f"of {ph(f.police_station, 'POLICE STATION')} Police Station, registered for the offences punishable under {ph(f.sections, 'SECTIONS')}."
     )
     if f.arrested:
         facts.append(
             f"The petitioner was arrested on {ph(f.arrest_date.strftime('%d-%m-%Y') if f.arrest_date else '', 'ARREST DATE')} "
-            f"and has been in judicial custody since then, that is, for {custody} days as on the date of this petition."
+            + (f"and has been in judicial custody for {custody} days as on the date of this petition." if custody is not None else "and the custody period must be confirmed from the remand record.")
         )
     else:
         facts.append("The petitioner apprehends arrest by the police in connection with the said crime.")
@@ -196,19 +204,25 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
             f"{f.substance} up to {small:g} grams is a small quantity and {commercial:g} grams and above is a commercial quantity. "
             f"The quantity alleged is therefore a {category.value} quantity."
         )
-    if f.chargesheet_filed:
+    if f.chargesheet_filed is True:
         facts.append("The investigation is complete and the charge sheet has been filed. The trial is pending.")
-    elif f.arrested:
+    elif f.arrested and f.chargesheet_filed is False:
         facts.append("The investigation is pending and no charge sheet has been filed as on the date of this petition.")
+    elif f.arrested:
+        facts.append("The charge-sheet status must be confirmed from the latest court record.")
     if route.route == Route.DEFAULT and f.arrest_date:
+        if f.extension_granted is True:
+            deadline_fact = f"The Court extended the investigation deadline to {f.extended_deadline.strftime('%d-%m-%Y') if f.extended_deadline else '[[EXTENDED DEADLINE]]'} under its order."
+        elif f.extension_granted is False:
+            deadline_fact = "No court-approved extension was recorded in the reviewed papers."
+        else:
+            deadline_fact = "[[ADVOCATE TO CONFIRM whether a court-approved extension exists]]."
         facts.append(
             f"The period of {limit} days prescribed for completing the investigation expired on "
-            f"{deadline(f.arrest_date, limit).strftime('%d-%m-%Y')}. No charge sheet had been filed on or before that date "
-            f"[[ADVOCATE TO CONFIRM: no charge sheet or extension order before the petition]]."
+            f"{deadline(f.arrest_date, limit).strftime('%d-%m-%Y')}. {deadline_fact} "
+            "[[ADVOCATE TO CONFIRM the charge-sheet filing date and default-bail application timing]]."
         )
-    facts.append(
-        f.earlier_bail.strip() or "The petitioner has not filed any earlier petition for bail in respect of this crime before this or any other Court."
-    )
+    facts.append(f.earlier_bail.strip() or ph("", "EARLIER BAIL HISTORY"))
     if f.extra_facts.strip():
         facts.append(f.extra_facts.strip())
     for i, t in enumerate(facts, 1):
@@ -219,16 +233,22 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
     grounds: list[tuple[str, str]] = []  # (short title for the note, text)
     if f.denies_allegations:
         grounds.append(("Denies allegations", "The petitioner is innocent and has been falsely implicated. The petitioner denies the allegations made in the case."))
-    if category and s37:
+    if s37:
         basis = f.s37_basis.strip() or ph("", "BASIS FOR REASONABLE GROUNDS UNDER SECTION 37")
+        reasons = []
+        if category == Category.COMMERCIAL:
+            reasons.append("the alleged commercial quantity")
+        if set(f.ndps_sections) & {"19", "24", "27A"}:
+            reasons.append("charged NDPS section(s) " + ", ".join(sorted(set(f.ndps_sections) & {"19", "24", "27A"})))
+        trigger = " and ".join(reasons) or "the charged NDPS offence"
         text = (
-            "Section 37 of the NDPS Act applies as the quantity alleged is commercial. The Court has to be satisfied that there are "
+            f"Section 37 of the NDPS Act applies because of {trigger}. The Court has to be satisfied that there are "
             f"reasonable grounds for believing that the petitioner is not guilty and is not likely to commit any offence while on bail. {basis}"
             + refs.cite("s37")
         )
         if prolonged:
             text += (
-                f" The petitioner has been in custody for {custody} days and the trial is not likely to conclude soon. "
+                f" The petitioner has been in custody for {custody or '[[CUSTODY DAYS]]'} days and the trial is not likely to conclude soon. "
                 "The rigour of section 37 does not bar bail where incarceration has been prolonged." + refs.cite("prolonged")
             )
         grounds.append(("Section 37 NDPS", text))
@@ -243,10 +263,10 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
             "Section 67 statement",
             "The prosecution relies on a statement recorded under section 67 of the NDPS Act. Such a statement cannot be used as a confession against the petitioner." + refs.cite("s67"),
         ))
-    if prolonged and not (category and s37):
+    if prolonged and not s37:
         grounds.append((
             "Prolonged custody",
-            f"The petitioner has been in custody for {custody} days and the trial is not likely to conclude soon. Continued detention infringes the petitioner's right under Article 21 of the Constitution."
+            f"The petitioner has been in custody for {custody or '[[CUSTODY DAYS]]'} days and the trial is not likely to conclude soon. Continued detention infringes the petitioner's right under Article 21 of the Constitution."
             + refs.cite("prolonged"),
         ))
     if route.route == Route.DEFAULT:
@@ -258,15 +278,15 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
     if route.route == Route.ANTICIPATORY:
         grounds.append((
             "Anticipatory bail",
-            "The petitioner has deep roots in society and custodial interrogation is not necessary. The power to grant anticipatory bail is wide and is not limited in time." + refs.cite("anticipatory") + refs.cite("arrest"),
+            "The petitioner seeks protection from arrest. [[ADVOCATE TO ADD: cooperation, custodial interrogation, and case-specific reasons]]. The power to grant anticipatory bail is discretionary." + refs.cite("anticipatory") + refs.cite("arrest"),
         ))
     if route.route != Route.DEFAULT:
         grounds.append((
             "Bail not punishment",
             "The object of bail is to secure the presence of the accused at the trial, not to punish. Pre-trial detention should not become punishment." + refs.cite("bail_not_punishment"),
         ))
-    if f.chargesheet_filed:
-        grounds.append(("Charge sheet filed", "The charge sheet has been filed and the evidence is documentary or already with the police. Custodial interrogation of the petitioner is not required."))
+    if f.chargesheet_filed is True:
+        grounds.append(("Charge sheet filed", "The charge sheet has been filed. [[ADVOCATE TO CONFIRM: whether further custody is required and the evidence is secured]]."))
     personal = []
     if f.no_antecedents:
         personal.append("The petitioner has no previous criminal antecedents.")
@@ -311,7 +331,7 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
     guard = check_draft(con, full_text, n_refs=len(refs.order), n_prosecution_refs=len(refs.p_order),
                         allowed_ids=[a.id for a in auths])
 
-    warnings = []
+    warnings = [rules_metadata(today)["notice"]]
     wanted = {"s37": s37, "prolonged": prolonged, "default": route.route == Route.DEFAULT,
               "anticipatory": route.route == Route.ANTICIPATORY, "s67": f.s67_statement_only,
               "bail_not_punishment": route.route != Route.DEFAULT}
@@ -341,6 +361,7 @@ def generate(con: sqlite3.Connection, f: Facts, authority_ids: list[str], today:
         "placeholders": placeholders,
         "warnings": warnings,
         "guard": {"ok": guard.ok, "issues": [i.__dict__ for i in guard.issues]},
+        "accuracy": rules_metadata(today),
     }
 
 
@@ -351,20 +372,22 @@ def _objections(f, route, category, s37, custody, prolonged, refs: _Refs, ph) ->
         marks = "".join(refs.cite(g) for g in grounds)
         out.append({"objection": objection, "reply": reply + marks})
 
-    if category and s37:
+    if s37:
         pm = refs.cite_prosecution("s37")
         reply = "Section 37 is not an absolute bar. The Court only has to find reasonable grounds at the bail stage. " + (
-            f"The petitioner has been in custody for {custody} days and the trial is not likely to end soon." if prolonged else "[[ADVOCATE TO COMPLETE: why the twin conditions are met here]]"
+            f"The petitioner has been in custody for {custody if custody is not None else '[[CUSTODY DAYS]]'} days and the trial is not likely to end soon." if prolonged else "[[ADVOCATE TO COMPLETE: why the twin conditions are met here]]"
         )
         if pm:
             reply += f" The prosecution may rely on {', '.join(pm)}. Distinguish on facts: [[ADVOCATE TO COMPLETE: how those cases differ]]."
-        add("Section 37 NDPS bars bail because the quantity is commercial and the twin conditions are not met.", reply, "s37", "prolonged")
+        trigger = "the alleged commercial quantity" if category == Category.COMMERCIAL else "charged NDPS section(s) " + ", ".join(sorted(set(f.ndps_sections) & {"19", "24", "27A"}))
+        add(f"Section 37 NDPS applies because of {trigger}.", reply, "s37", "prolonged")
     add("The offence is grave and a menace to society, so bail should be refused.",
         "Gravity of the charge alone is not a ground to refuse bail. Bail is not to be withheld as a punishment.", "bail_not_punishment")
     if f.arrested:
         add("The petitioner may abscond or tamper with witnesses if released.",
-            "The petitioner has a fixed residence" + (", is ready to give sureties" if f.cooperating else "")
-            + " and will abide by any conditions the Court imposes.")
+            ("The petitioner has a fixed residence" if f.fixed_residence else "[[ADVOCATE TO CONFIRM: residence and ties to the jurisdiction]]")
+            + (", is ready to give sureties" if f.cooperating else "")
+            + (" and will abide by any conditions the Court imposes." if f.cooperating else ". [[ADVOCATE TO ADD suitable undertakings/conditions]]."))
     if f.arrested and not f.chargesheet_filed and route != Route.DEFAULT:
         add("The investigation is at an early stage and custodial interrogation is needed.",
             "The seizure is already made and the material evidence is with the police. [[ADVOCATE TO COMPLETE: why custody is no longer needed]]")
@@ -384,9 +407,13 @@ def _note(f, route, category, s37, custody, limit, grounds, objections, refs: _R
     n.append(_blk("para", f"Case: {f.petitioner_name or '[[PETITIONER NAME]]'}, Crime No. {f.crime_no or '[[CRIME NO]]'}/{f.crime_year or '[[YEAR]]'} of {f.police_station or '[[POLICE STATION]]'} PS. Offences: {f.sections or '[[SECTIONS]]'}."))
     st = f"Route: {route.label}, BNSS {route.bnss} (CrPC {route.crpc})."
     if f.arrested:
-        st += f" In custody {custody} days."
+        st += f" In custody {custody} days." if custody is not None else " Custody period needs confirmation from the remand record."
     if category:
-        st += f" Quantity: {category.value}. Section 37 {'applies' if s37 else 'does not apply'}."
+        st += f" Quantity: {category.value}."
+    if s37 is True:
+        st += " Section 37 applies under the recorded quantity/sections."
+    elif f.substance or f.ndps_sections:
+        st += " Section 37 status: not triggered under the recorded rules." if s37 is False else " Section 37 status needs quantity/section review."
     n.append(_blk("para", st))
     n.append(_blk("heading", "Points to argue"))
     for i, (title, text) in enumerate(grounds, 1):

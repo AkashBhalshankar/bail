@@ -47,6 +47,13 @@ def test_several_quantities_noted():
     assert f["grams"]["value"] == 5000.0 and "note" in f["grams"]
 
 
+def test_charge_sheet_status_respects_negation():
+    not_filed = extract_facts("No charge sheet had been filed as of 15-12-2026.")
+    filed = extract_facts("The final report was filed before the court.")
+    assert not_filed["chargesheet_filed"]["value"] is False
+    assert filed["chargesheet_filed"]["value"] is True
+
+
 def test_text_pdf():
     ex = extract_text("fir.pdf", pdf_bytes("Cr.No. 7/2023 u/s 20(b) NDPS Act seized ganja from the accused"))
     assert ex.method == "text" and "Cr.No. 7/2023" in ex.text
@@ -63,15 +70,40 @@ def test_facts_endpoint():
     assert r.json()["facts"]["substance"]["value"] == "ganja"
 
 
-def test_case_crud(cases):
-    assert c.post("/api/cases", json={"id": "CASE-1", "title": "code A"}).status_code == 200
-    assert c.post("/api/cases", json={"id": "CASE-1"}).status_code == 409
-    assert c.post("/api/cases", json={"id": "../x"}).status_code == 422
-    r = c.put("/api/cases/CASE-1", json={"masked_text": FIR, "facts": {"grams": 25500}})
+def test_case_encrypted_and_password_gated(cases):
+    r = c.post("/api/cases", json={"id": "CASE-1", "title": "CR-123-2026", "password": "pw"})
+    assert r.status_code == 200
+    assert c.post("/api/cases", json={"id": "CASE-1", "password": "pw"}).status_code == 409
+    assert c.post("/api/cases", json={"id": "../x", "password": "pw"}).status_code == 422
+    secret = "crime 123/2024 seized ganja"
+    r = c.put("/api/cases/CASE-1", json={"password": "pw", "masked_text": secret, "facts": {"grams": 25500}})
     assert r.json()["facts"]["grams"] == 25500
-    assert c.get("/api/cases/CASE-1").json()["masked_text"] == FIR
-    assert [x["id"] for x in c.get("/api/cases").json()] == ["CASE-1"]
-    assert c.get("/api/cases/NOPE").status_code == 404
+    raw = (cases / "CASE-1" / "case.enc").read_bytes()
+    assert b"ganja" not in raw and b"CR-123" not in raw and not (cases / "CASE-1" / "case.json").exists()
+    assert c.post("/api/cases/CASE-1/open", json={"password": "pw"}).json()["masked_text"] == secret
+    assert c.post("/api/cases/CASE-1/open", json={"password": "bad"}).status_code == 403
+    assert c.put("/api/cases/CASE-1", json={"password": "bad", "masked_text": "x"}).status_code == 403
+    assert c.post("/api/cases/NOPE/open", json={"password": "pw"}).status_code == 404
+    listing = c.get("/api/cases").json()
+    assert [x["id"] for x in listing] == ["CASE-1"] and "title" not in listing[0]
+
+
+def test_title_with_name_rejected():
+    r = c.post("/api/cases", json={"id": "C2", "title": "Accused Raju Kumar bail", "password": "pw"})
+    assert r.status_code == 422 and "code" in r.json()["detail"]
+    r = c.post("/api/cases", json={"id": "C3", "title": "phone 9876543210", "password": "pw"})
+    assert r.status_code == 422
+    assert c.post("/api/cases", json={"id": "C4", "title": "CR-45-2024 NDPS", "password": "pw"}).status_code == 200
+
+
+def test_delete_case_wipes_folder(cases):
+    c.post("/api/cases", json={"id": "D1", "password": "pw"})
+    (cases / "D1" / "vault.enc").write_bytes(b"x" * 50)
+    assert c.request("DELETE", "/api/cases/D1", json={"password": "bad"}).status_code == 403
+    assert (cases / "D1").exists()
+    assert c.request("DELETE", "/api/cases/D1", json={"password": "pw"}).json() == {"deleted": "D1"}
+    assert not (cases / "D1").exists()
+    assert c.request("DELETE", "/api/cases/D1", json={"password": "pw"}).status_code == 404
 
 
 def test_scanned_pdf_uses_ocr():

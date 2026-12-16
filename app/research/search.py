@@ -70,7 +70,7 @@ def search(
     return out[:limit]
 
 
-_JCOLS = ["name", "citation", "citation_alt", "court", "date", "side", "tags", "holding", "verified", "verified_by", "verified_at", "source_url"]
+_JCOLS = ["name", "citation", "citation_alt", "court", "date", "side", "tags", "holding", "verified", "verified_by", "verified_at", "source_url", "verification_url", "verified_scope"]
 
 
 def _run(con, fq, tag, court, side, n):
@@ -101,7 +101,8 @@ def find_case(con: sqlite3.Connection, name: str, limit: int = 5) -> list[dict]:
     if not fq:
         return []
     rows = con.execute(
-        "SELECT j.id, j.name, j.citation, j.citation_alt, j.court, j.date, j.tags, j.verified "
+        "SELECT j.id, j.name, j.citation, j.citation_alt, j.court, j.date, j.tags, j.verified, "
+        "j.verified_by, j.verified_at, j.verification_url, j.verified_scope, j.source_url "
         "FROM judg_fts f JOIN judgments j ON j.id = f.judgment_id WHERE judg_fts MATCH ? ORDER BY bm25(judg_fts) LIMIT ?",
         (fq, limit),
     ).fetchall()

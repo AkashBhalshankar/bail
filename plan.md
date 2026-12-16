@@ -2,7 +2,7 @@
 
 Owner: Akash Bhalshankar
 Focus: Telangana criminal advocates, bail first (NDPS and other non-bailable offences)
-Status: Demo v0 published (PWA). Next: polish demo, then masking, research engine, offline desktop app.
+Status: Demo v0 published (PWA). Masking, local research, and template drafting are implemented; local AI case analysis is being added.
 
 ---
 
@@ -26,9 +26,9 @@ Two promises that decide the whole design:
 |---|---|---|---|
 | 1 | Bail PWA demo | Single web app: case, route, research, petition, hearing | v0 live |
 | 1b | Demo polish | Dashboard, deadline chip, quantity meter, mask toggle, Telugu labels | next |
-| 2 | Masking engine | Python module: mask, vault, unmask, leak check, tests | planned |
-| 3 | Research engine | Local DB of acts and judgments, keyword + semantic search | planned |
-| 4 | Drafting with LLM | Masked text to LLM, grounds with [Ref-n], citation guard, unmask | planned |
+| 2 | Masking engine | Python module: mask, vault, unmask, leak check, tests | implemented |
+| 3 | Research engine | Local DB of judgments, keyword search; semantic search later | implemented / expanding |
+| 4 | AI-assisted case workflow | Local Ollama analysis, local authority retrieval, advocate review, citation-guarded template draft | in progress |
 | 5 | Offline desktop app | Same UI in pywebview or Tauri, Ollama local model, PyInstaller .exe | later |
 | 6 | Updates and hosting | Signed update packs, latest.json check, free hosting | later |
 
@@ -275,7 +275,13 @@ Search: keyword (exact case names, sections) plus semantic (meaning). Results sh
 
 ## 11. Drafting and citation guard (Phase 4)
 
-Flow: case details, masked, sent to the LLM with only the retrieved authorities, grounds written with `[Ref-n]`, citation guard, unmask, output pack.
+Current flow: upload and extract locally; advocate corrects the extracted text; review and apply masking; block the agent call unless the leak check passes; extract and confirm facts; analyze only the masked text and confirmed facts with local Ollama; retrieve candidate authorities and paragraphs from the local SQLite library; show suggested grounds and weaknesses for advocate review; advocate selects authorities; generate the petition with the existing template and citation guard; unmask only for the password-protected DOCX export.
+
+Local agent settings:
+- Default model: `qwen2.5:7b`; set `BAIL_OLLAMA_MODEL` to choose another installed Ollama model.
+- Default Ollama endpoint: `http://127.0.0.1:11434`; `BAIL_OLLAMA_URL` can override it for a local Ollama instance.
+- The model does not choose uncited authorities from memory. Authority candidates and paragraphs come from the local library, and the advocate selects what to rely on.
+- Agent analysis is preliminary. The advocate must verify extracted facts, legal propositions, authority text, and the final draft. The app does not predict or guarantee a bail outcome.
 
 Citation guard rules:
 - Every case name and citation in the draft must exist in the local database.
@@ -380,3 +386,13 @@ Working rules for the coding agent:
 3. Which Telangana High Court and Special Court judgments does he rely on most? Add them to the library.
 4. What letterhead and format does he use for petitions?
 5. Would he use it on a phone, a laptop, or both?
+
+## 20. Accuracy safeguards implemented
+
+- Bail route outputs carry a versioned ruleset, calculation date, source links, and a review-required notice. The app does not automatically sync or certify the law table.
+- The route engine abstains when core status/fact inputs are missing or dates conflict; NDPS section 36A(4) extension details are requested before indicating possible default bail after 180 days.
+- Fact extraction returns source snippets and marks values for confirmation; conflicting arrest dates are surfaced.
+- Authorities need an HTTPS .gov.in / .nic.in verification link and advocate identity before they count as verified. Re-ingesting changed judgment text or metadata clears verification.
+- AI arguments retrieve only source-linked verified authorities. Citation/quote checks include verification state, and DOCX export is blocked when those checks fail.
+- Agent analysis records model, ruleset, masked-document hash, authority IDs and source links in the encrypted case audit history.
+- `accuracy/` and `scripts/` include advocate-reviewed route and retrieval benchmark harnesses. They need an advocate-labeled benchmark before accuracy percentages are meaningful.

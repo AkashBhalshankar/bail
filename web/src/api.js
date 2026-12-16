@@ -53,7 +53,10 @@ export async function downloadDocx(part, draft, vault) {
   })
   if (r.status === 403) throw new Error('Wrong vault password')
   if (r.status === 404) throw new Error('No vault for this case ID')
-  if (!r.ok) throw new Error('Could not build the DOCX file')
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}))
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not build the DOCX file')
+  }
   const unknown = (r.headers.get('X-Unknown-Tokens') || '').split(',').filter(Boolean)
   const url = URL.createObjectURL(await r.blob())
   const a = Object.assign(document.createElement('a'), { href: url, download: `${part}.docx` })
@@ -65,6 +68,18 @@ export async function downloadDocx(part, draft, vault) {
 export const checkDraft = (body) => post('/api/draft/check', body)
 
 export const verifyJudgment = (body) => post('/api/research/verify', body)
+export const getSemanticStatus = () => fetch('/api/research/semantic/status').then((r) => {
+  if (!r.ok) throw new Error('Could not check semantic search status')
+  return r.json()
+})
+export const buildSemanticIndex = () => post('/api/research/semantic/index', {})
+export const getAgentStatus = () => fetch('/api/agents/status').then((r) => r.json())
+export const analyzeMaskedCase = (body) => post('/api/agents/analyze', body)
+export const getLawSourceStatus = () => fetch('/api/accuracy/law-sources').then(async (r) => {
+  if (!r.ok) throw new Error('Could not load legal source status')
+  return r.json()
+})
+export const recordLawSourceReview = (body) => post('/api/accuracy/law-sources/review', body)
 
 export async function uploadDoc(file) {
   const fd = new FormData()
@@ -91,9 +106,31 @@ export async function saveCase(id, body) {
     })
   let r = await put()
   if (r.status === 404) {
-    await post('/api/cases', { id, title: body.title || '' })
+    await post('/api/cases', { id, password: body.password })
     r = await put()
   }
+  if (r.status === 403) throw new Error('Wrong password for this case')
   if (!r.ok) throw new Error('Could not save the case')
   return r.json()
+}
+
+export async function getCase(id, password) {
+  const r = await fetch(`/api/cases/${encodeURIComponent(id)}/open`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
+  })
+  if (r.status === 403) throw new Error('Wrong password for this case')
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error('Could not open the saved case')
+  return r.json()
+}
+
+export async function deleteCase(id, password) {
+  const r = await fetch(`/api/cases/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  })
+  if (r.status === 403) throw new Error('Wrong password for this case')
+  if (r.status === 404) throw new Error('No such case')
+  if (!r.ok) throw new Error('Could not delete the case')
 }

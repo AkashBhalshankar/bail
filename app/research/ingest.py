@@ -1,4 +1,5 @@
 """Judgment text -> numbered paragraphs, issue tags, side guess -> SQLite."""
+import hashlib
 import re
 import sqlite3
 from datetime import datetime
@@ -104,20 +105,27 @@ def ingest_text(
 ) -> int:
     """Insert or replace one judgment. Returns paragraph count."""
     paras = split_paragraphs(text)
+    content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
     tags = " ".join(tag_text(text))
     con.execute("DELETE FROM para_fts WHERE judgment_id = ?", (id,))
     con.execute("DELETE FROM judg_fts WHERE judgment_id = ?", (id,))
     old = con.execute(
-        "SELECT holding, verified, citation_alt, verified_by, verified_at FROM judgments WHERE id = ?", (id,)
+        "SELECT name, citation, court, date, holding, verified, citation_alt, verified_by, verified_at, verification_url, verified_scope, content_hash FROM judgments WHERE id = ?", (id,)
     ).fetchone()
     con.execute("DELETE FROM judgments WHERE id = ?", (id,))  # cascades paragraphs
-    holding, verified, alt, vby, vat = (
-        (old["holding"], old["verified"], old["citation_alt"], old["verified_by"], old["verified_at"]) if old else (None, 0, None, None, None)
+    unchanged = bool(old and old["content_hash"] == content_hash and old["name"] == name
+                     and old["citation"] == citation and old["court"] == court and old["date"] == date)
+    holding, verified, alt, vby, vat, vurl, vscope = (
+        (old["holding"] if unchanged else None, old["verified"] if unchanged else 0, old["citation_alt"],
+         old["verified_by"] if unchanged else None, old["verified_at"] if unchanged else None,
+         old["verification_url"] if unchanged else None, old["verified_scope"] if unchanged else "")
+        if old else (None, 0, None, None, None, None, "")
     )
     con.execute(
         "INSERT INTO judgments (id,name,citation,citation_alt,court,date,bench,tags,side,holding,verified,verified_by,verified_at,"
-        "source,source_url,added_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (id, name, citation, alt, court, date, bench, tags, side, holding, verified, vby, vat, source, source_url, added_by),
+        "source,source_url,verification_url,verified_scope,content_hash,added_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (id, name, citation, alt, court, date, bench, tags, side, holding, verified, vby, vat, source, source_url,
+         vurl, vscope, content_hash, added_by),
     )
     con.executemany("INSERT INTO paragraphs VALUES (?,?,?)", [(id, n, t) for n, t in paras])
     con.executemany("INSERT INTO para_fts (text, judgment_id, para_no) VALUES (?,?,?)", [(t, id, n) for n, t in paras])

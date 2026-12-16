@@ -107,3 +107,21 @@ class Vault:
             return cls.from_json(Fernet(_key(password, salt)).decrypt(blob))
         except InvalidToken:
             raise WrongPassword("wrong password or corrupt vault")
+
+
+_CASE_MAGIC = b"BAILCASE1"
+
+
+def encrypt_blob(data: bytes, password: str) -> bytes:
+    salt = os.urandom(16)
+    return _CASE_MAGIC + salt + Fernet(_key(password, salt)).encrypt(data)
+
+
+def decrypt_blob(raw: bytes, password: str) -> bytes:
+    if not raw.startswith(_CASE_MAGIC):
+        raise ValueError("not a case file")
+    salt, blob = raw[len(_CASE_MAGIC):len(_CASE_MAGIC) + 16], raw[len(_CASE_MAGIC) + 16:]
+    try:
+        return Fernet(_key(password, salt)).decrypt(blob)
+    except InvalidToken:
+        raise WrongPassword("wrong password or corrupt case file")
